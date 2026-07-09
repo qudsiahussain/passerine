@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Passerine — Field Call Analysis</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tensorflow/4.22.0/tf.min.js"></script>
+<style>
+  :root{
+    --bg:#101c20;
+    --bg-alt:#182b30;
+    --paper:#e9e2c8;
+    --paper-line:#c7bb95;
+    --ink:#24301f;
+    --gold:#d9a441;
+    --gold-dim:#8c6b2c;
+    --moss:#7c9473;
+    --sky:#5c8a99;
+    --cream:#ece5d2;
+    --danger:#b5563a;
+    --radius:16px;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:
+      radial-gradient(ellipse 900px 500px at 15% -10%, rgba(217,164,65,0.10), transparent 60%),
+      radial-gradient(ellipse 700px 500px at 100% 0%, rgba(92,138,153,0.14), transparent 60%),
+      var(--bg);
+    color:var(--cream);
+    font-family:'IBM Plex Sans', sans-serif;
+    min-height:100vh;
+    -webkit-font-smoothing:antialiased;
+  }
+  ::selection{ background:var(--gold); color:#1a1208; }
+  :focus-visible{ outline:2px solid var(--gold); outline-offset:3px; }
+
+  .wrap{ max-width:920px; margin:0 auto; padding:48px 24px 80px; }
+
+  header.top{ margin-bottom:38px; }
+  .eyebrow{
+    font-family:'IBM Plex Mono', monospace;
+    font-size:12px; letter-spacing:.16em; text-transform:uppercase;
+    color:var(--gold); display:flex; align-items:center; gap:10px; margin-bottom:14px;
+  }
+  .eyebrow::before{ content:""; width:22px; height:1px; background:var(--gold); display:inline-block; }
+  h1{
+    font-family:'Fraunces', serif; font-weight:600; font-optical-sizing:auto;
+    font-size:clamp(34px, 6vw, 54px); line-height:1.02; margin:0 0 14px; letter-spacing:-0.01em;
+    display:flex; align-items:center; gap:16px;
+  }
+  h1 svg{ flex:0 0 auto; width:44px; height:44px; }
+  .lede{ font-size:16.5px; line-height:1.6; max-width:60ch; color:#c9c0a4; margin:0; }
+  .lede b{ color:var(--gold); font-weight:600; }
+
+  .panel{
+    background:linear-gradient(180deg, var(--bg-alt), #142226);
+    border:1px solid rgba(236,229,210,0.08);
+    border-radius:var(--radius);
+    padding:28px;
+    margin-bottom:28px;
+  }
+
+  .notebook{
+    background:
+      repeating-linear-gradient(0deg, transparent, transparent 27px, var(--paper-line) 28px),
+      var(--paper);
+    color:var(--ink);
+    border-radius:var(--radius);
+    padding:26px 26px 22px;
+    position:relative;
+    box-shadow: 0 18px 40px -20px rgba(0,0,0,0.55);
+  }
+  .notebook::before{
+    content:""; position:absolute; left:34px; top:0; bottom:0; width:1px;
+    background:rgba(181,86,58,0.35);
+  }
+  .notebook-head{ display:flex; justify-content:space-between; align-items:baseline; margin-bottom:6px; padding-left:26px; }
+  .notebook-head h2{ font-family:'Fraunces', serif; font-weight:600; font-size:20px; margin:0; }
+  .timestamp{ font-family:'IBM Plex Mono', monospace; font-size:12px; color:var(--gold-dim); }
+
+  .stage{ padding-left:26px; }
+  .controls{ display:flex; align-items:center; gap:18px; flex-wrap:wrap; margin:14px 0 10px; }
+
+  .rec-btn{
+    display:flex; align-items:center; gap:12px;
+    background:var(--ink); color:var(--cream);
+    border:none; border-radius:999px; padding:13px 22px 13px 16px;
+    font-family:'IBM Plex Sans', sans-serif; font-weight:600; font-size:15px;
+    cursor:pointer; transition:transform .15s ease, background .2s ease;
+  }
+  .rec-btn:hover{ transform:translateY(-1px); background:#33422c; }
+  .rec-btn:active{ transform:translateY(0); }
+  .rec-btn:disabled{ opacity:.55; cursor:wait; transform:none; }
+  .rec-btn .dot{ width:12px; height:12px; border-radius:50%; background:var(--danger); flex:0 0 auto; }
+  .rec-btn.recording .dot{ animation:pulseDot 1s infinite ease-in-out; }
+  @keyframes pulseDot{ 0%,100%{ opacity:1; transform:scale(1);} 50%{ opacity:.4; transform:scale(1.3);} }
+
+  .upload-btn{
+    font-family:'IBM Plex Sans', sans-serif; font-size:14px; font-weight:500;
+    color:var(--ink); text-decoration:underline; text-decoration-color:var(--gold-dim);
+    text-underline-offset:3px; background:none; border:none; cursor:pointer; padding:0;
+  }
+  .upload-btn:hover{ color:var(--danger); }
+
+  .rec-status{ font-family:'IBM Plex Mono', monospace; font-size:12.5px; color:#4a4130; min-height:16px; }
+
+  canvas#scope{ width:100%; height:120px; display:block; margin:14px 0 4px; border-radius:8px; background:rgba(36,48,31,0.05); }
+
+  .notice{
+    font-size:13px; padding:10px 14px; border-radius:8px; margin-top:10px;
+    background:rgba(181,86,58,0.12); color:#7a2f18; border:1px solid rgba(181,86,58,0.25);
+    display:none;
+  }
+  .notice.show{ display:block; }
+  .notice.info{ background:rgba(92,138,153,0.14); color:#204450; border-color:rgba(92,138,153,0.3); }
+
+  #results{ display:none; }
+  #results.show{ display:block; }
+  .results-head{ margin-bottom:6px; }
+  .results-head h2{ font-family:'Fraunces', serif; font-size:22px; font-weight:600; margin:0 0 4px; }
+  .results-sub{ font-family:'IBM Plex Mono', monospace; font-size:12px; color:#9c927a; margin:0 0 18px; }
+
+  .section-label{
+    font-family:'IBM Plex Mono', monospace; font-size:11px; letter-spacing:.1em; text-transform:uppercase;
+    color:var(--gold-dim); margin:22px 0 10px;
+  }
+  .section-label:first-of-type{ margin-top:6px; }
+
+  .match{ display:grid; grid-template-columns:1fr auto; align-items:center; gap:14px; padding:10px 0; border-top:1px solid rgba(236,229,210,0.08); }
+  .match:first-child{ border-top:none; }
+  .match .name{ font-family:'Fraunces', serif; font-weight:600; font-size:16px; margin:0 0 6px; }
+  .match .bar-track{ height:6px; background:rgba(236,229,210,0.08); border-radius:4px; overflow:hidden; }
+  .match .bar-fill{ height:100%; background:linear-gradient(90deg, var(--sky), var(--moss)); border-radius:4px; }
+  .match.bird .bar-fill{ background:linear-gradient(90deg, var(--gold-dim), var(--gold)); }
+  .match .pct{ font-family:'IBM Plex Mono', monospace; font-size:15px; color:var(--gold); min-width:52px; text-align:right; }
+  .match.bird .pct{ color:var(--gold); }
+  .match:not(.bird) .pct{ color:#9c927a; }
+
+  .empty-note{ font-size:13.5px; color:#9c927a; padding:6px 0 4px; }
+
+  .caveat{
+    font-size:12.5px; color:#8b826a; line-height:1.6; margin-top:20px; padding-top:16px;
+    border-top:1px dashed rgba(236,229,210,0.14);
+  }
+  .caveat a{ color:var(--gold-dim); }
+
+  .lib-head{ display:flex; align-items:baseline; gap:10px; margin-bottom:16px; }
+  .lib-head h2{ font-family:'Fraunces', serif; font-size:20px; font-weight:600; margin:0; }
+  .lib-head span{ font-family:'IBM Plex Mono', monospace; font-size:12px; color:#8b826a; }
+  .lib-grid{ display:grid; grid-template-columns:repeat(auto-fill, minmax(220px,1fr)); gap:12px; }
+  .card{
+    background:rgba(236,229,210,0.04); border:1px solid rgba(236,229,210,0.09);
+    border-radius:12px; padding:15px 16px; transition:border-color .15s ease, background .15s ease;
+  }
+  .card:hover{ border-color:rgba(217,164,65,0.4); background:rgba(236,229,210,0.06); }
+  .card .name{ font-family:'Fraunces', serif; font-weight:600; font-size:15px; margin:0 0 6px; color:var(--cream); }
+  .card .desc{ font-size:12.5px; color:#b4ab8f; line-height:1.5; margin:0; }
+
+  input[type=file]{ display:none; }
+
+  @media (max-width:560px){
+    .wrap{ padding:32px 16px 60px; }
+    h1{ font-size:32px; }
+    .notebook{ padding:22px 18px 18px; }
+    .notebook::before, .notebook-head, .stage{ padding-left:0; }
+    .notebook::before{ display:none; }
+  }
+
+  @media (prefers-reduced-motion: reduce){
+    .rec-btn.recording .dot{ animation:none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <div class="eyebrow">Field audio analysis</div>
+    <h1>
+      <svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <path d="M6 26C10 14 20 8 30 9C38 9.7 43 15 43 15C43 15 39 16.5 36 15.5C36 15.5 39 21 35 26C31 31 22 32 22 32L23 39L18 39L18 33C12 33 6 30 6 26Z"
+          fill="none" stroke="#d9a441" stroke-width="2" stroke-linejoin="round"/>
+        <circle cx="34" cy="14.5" r="1.4" fill="#d9a441"/>
+      </svg>
+      Passerine
+    </h1>
+    <p class="lede">Record or upload a bird call and Passerine runs it through <b>YAMNet</b>, Google's general-purpose sound classifier, right in your browser — no audio ever leaves your device. It reports which of YAMNet's 521 trained sound categories match, highlighting the bird-related ones.</p>
+  </header>
+
+  <section class="panel">
+    <div class="notebook">
+      <div class="notebook-head">
+        <h2>New recording</h2>
+        <span class="timestamp" id="clock">00:00</span>
+      </div>
+      <div class="stage">
+        <canvas id="scope" width="800" height="120"></canvas>
+        <div class="controls">
+          <button class="rec-btn" id="recBtn">
+            <span class="dot"></span>
+            <span id="recLabel">Record a call</span>
+          </button>
+          <button class="upload-btn" id="uploadBtn">or upload an audio clip</button>
+          <input type="file" id="fileInput" accept="audio/*">
+        </div>
+        <div class="rec-status" id="status">Listens for up to 6 seconds. Get as close to the source as you can.</div>
+        <div class="notice" id="notice"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="results">
+    <div class="results-head">
+      <h2>Analysis</h2>
+      <p class="results-sub" id="detectedReadout"></p>
+    </div>
+
+    <div class="section-label">Bird-related sounds detected</div>
+    <div id="birdMatchList"></div>
+
+    <div class="section-label">Overall top sounds in this clip</div>
+    <div id="allMatchList"></div>
+
+    <p class="caveat">YAMNet is a general-purpose classifier trained on YouTube audio (the AudioSet corpus) across 521 sound categories — it recognizes broad categories like <em>Bird</em>, <em>Owl</em>, <em>Crow</em>, or <em>Chirp, tweet</em>, not individual species. Scores are independent per-category confidences, not calibrated probabilities, and background noise or overlapping sounds can easily throw it off.</p>
+  </section>
+
+  <section class="panel">
+    <div class="lib-head">
+      <h2>What Passerine listens for</h2>
+      <span>bird-related categories inside YAMNet's 521 classes</span>
+    </div>
+    <div class="lib-grid" id="libGrid"></div>
+  </section>
+
+</div>
+
+<script>
+'use strict';
+
+const BIRD_KEYWORDS = ['bird','chirp','tweet','squawk','pigeon','dove','coo','crow','caw','owl','hoot','goose','honk','duck','quack','turkey','gobble','chicken','rooster','cluck','fowl'];
+
+const LIBRARY_CARDS = [
+  { name:"Bird", desc:"YAMNet's broadest, catch-all bird category." },
+  { name:"Bird vocalization, bird call, bird song", desc:"General songbird sound, not narrowed to a species." },
+  { name:"Chirp, tweet", desc:"Short, high, single-note bursts typical of small songbirds." },
+  { name:"Squawk", desc:"Loud, harsh, short calls — jays and similar birds." },
+  { name:"Pigeon, dove / Coo", desc:"Soft, repetitive, low cooing." },
+  { name:"Crow / Caw", desc:"Flat, nasal, repeated calls from crows and ravens." },
+  { name:"Owl / Hoot", desc:"Low, resonant hoots from nocturnal birds of prey." },
+  { name:"Goose / Honk", desc:"Loud, blaring honks." },
+  { name:"Duck / Quack", desc:"Short, nasal quacking." },
+  { name:"Chicken, rooster / Turkey", desc:"Farmyard clucks, crows, and gobbles." },
+];
+
+function renderLibrary(){
+  document.getElementById('libGrid').innerHTML = LIBRARY_CARDS.map(c => `
+    <div class="card">
+      <p class="name">${c.name}</p>
+      <p class="desc">${c.desc}</p>
+    </div>
+  `).join('');
+}
+renderLibrary();
+
+/* ---------- CSV parsing (handles quoted fields with commas) ---------- */
+function parseCsv(text){
+  const lines = text.trim().split('\n');
+  const rows = [];
+  for (let i = 1; i < lines.length; i++){
+    const line = lines[i];
+    const fields = [];
+    let cur = '', inQuotes = false;
+    for (let c = 0; c < line.length; c++){
+      const ch = line[c];
+      if (ch === '"'){ inQuotes = !inQuotes; }
+      else if (ch === ',' && !inQuotes){ fields.push(cur); cur = ''; }
+      else { cur += ch; }
+    }
+    fields.push(cur);
+    if (fields.length >= 3) rows.push({ index:Number(fields[0]), mid:fields[1], name:fields[2] });
+  }
+  return rows;
+}
+
+/* ---------- lazy-loaded model + class map ---------- */
+let modelPromise = null, classMapPromise = null;
+
+function getModel(){
+  if (!modelPromise){
+    modelPromise = tf.loadGraphModel('https://tfhub.dev/google/tfjs-model/yamnet/tfjs/1', { fromTFHub:true });
+  }
+  return modelPromise;
+}
+function getClassMap(){
+  if (!classMapPromise){
+    classMapPromise = fetch('https://raw.githubusercontent.com/tensorflow/models/master/research/audioset/yamnet/yamnet_class_map.csv')
+      .then(r => { if (!r.ok) throw new Error('class map fetch failed'); return r.text(); })
+      .then(parseCsv);
+  }
+  return classMapPromise;
+}
+
+/* ---------- resample to 16kHz mono ---------- */
+function resampleTo16k(floatArray, srcRate){
+  if (srcRate === 16000) return floatArray;
+  const ratio = srcRate / 16000;
+  const newLen = Math.max(1, Math.round(floatArray.length / ratio));
+  const out = new Float32Array(newLen);
+  for (let i = 0; i < newLen; i++){
+    const srcPos = i * ratio;
+    const i0 = Math.floor(srcPos);
+    const i1 = Math.min(i0 + 1, floatArray.length - 1);
+    const frac = srcPos - i0;
+    out[i] = floatArray[i0] * (1 - frac) + floatArray[i1] * frac;
+  }
+  return out;
+}
+
+async function classify(samples16k){
+  const [model, classMap] = await Promise.all([getModel(), getClassMap()]);
+  const capped = samples16k.subarray(0, Math.min(samples16k.length, 16000 * 15));
+  const waveform = tf.tensor1d(capped);
+  let scoresT, embT, specT;
+  try{
+    const out = model.predict(waveform);
+    [scoresT, embT, specT] = Array.isArray(out) ? out : [out.scores || out[0], out.embeddings || out[1], out.spectrogram || out[2]];
+    const meanScores = scoresT.mean(0);
+    const arr = await meanScores.data();
+    meanScores.dispose();
+    return classMap.map((c, i) => ({ name:c.name, score:arr[i] }));
+  } finally {
+    waveform.dispose();
+    if (scoresT) scoresT.dispose();
+    if (embT) embT.dispose();
+    if (specT) specT.dispose();
+  }
+}
+
+function isBirdClass(name){
+  const lower = name.toLowerCase();
+  return BIRD_KEYWORDS.some(k => lower.includes(k));
+}
+
+function renderBar(item, isBird){
+  const pct = Math.round(item.score * 100);
+  return `
+    <div class="match${isBird ? ' bird' : ''}">
+      <div>
+        <p class="name">${item.name}</p>
+        <div class="bar-track"><div class="bar-fill" style="width:${Math.max(3,pct)}%"></div></div>
+      </div>
+      <span class="pct">${pct}%</span>
+    </div>
+  `;
+}
+
+function displayResults(allScores, label){
+  const sorted = [...allScores].sort((a,b) => b.score - a.score);
+  const birds = sorted.filter(s => isBirdClass(s.name)).slice(0,5);
+  const top = sorted.slice(0,5);
+
+  const birdList = document.getElementById('birdMatchList');
+  if (birds.length === 0 || birds[0].score < 0.03){
+    birdList.innerHTML = `<p class="empty-note">No bird-related category scored meaningfully on this clip.</p>`;
+  } else {
+    birdList.innerHTML = birds.map(b => renderBar(b, true)).join('');
+  }
+
+  document.getElementById('allMatchList').innerHTML = top.map(t => renderBar(t, isBirdClass(t.name))).join('');
+  document.getElementById('detectedReadout').textContent = label || '';
+  document.getElementById('results').classList.add('show');
+  document.getElementById('results').scrollIntoView({ behavior:'smooth', block:'nearest' });
+}
+
+function showNotice(msg, info){
+  const n = document.getElementById('notice');
+  n.textContent = msg;
+  n.classList.toggle('info', !!info);
+  n.classList.add('show');
+}
+function clearNotice(){
+  const n = document.getElementById('notice');
+  n.classList.remove('show','info');
+  n.textContent = '';
+}
+
+/* ---------- canvas ---------- */
+const canvas = document.getElementById('scope');
+const ctx = canvas.getContext('2d');
+function fitCanvas(){
+  const rect = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = rect.width * dpr;
+  canvas.height = rect.height * dpr;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+window.addEventListener('resize', fitCanvas);
+setTimeout(fitCanvas, 0);
+
+function drawIdle(){
+  const w = canvas.getBoundingClientRect().width, h = canvas.getBoundingClientRect().height;
+  ctx.clearRect(0,0,w,h);
+  ctx.strokeStyle = 'rgba(36,48,31,0.25)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(0, h/2);
+  ctx.lineTo(w, h/2);
+  ctx.stroke();
+}
+drawIdle();
+
+let liveAnimId = null;
+function drawLiveWaveform(analyser){
+  const w = canvas.getBoundingClientRect().width, h = canvas.getBoundingClientRect().height;
+  const data = new Uint8Array(analyser.fftSize);
+  function frame(){
+    liveAnimId = requestAnimationFrame(frame);
+    analyser.getByteTimeDomainData(data);
+    ctx.clearRect(0,0,w,h);
+    ctx.strokeStyle = '#8a2f18';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    const step = w / data.length;
+    for (let i = 0; i < data.length; i++){
+      const y = (data[i]/255) * h;
+      const x = i*step;
+      if (i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    }
+    ctx.stroke();
+  }
+  frame();
+}
+function stopLiveWaveform(){
+  if (liveAnimId) cancelAnimationFrame(liveAnimId);
+  liveAnimId = null;
+}
+
+function drawEnvelope(samples){
+  const w = canvas.getBoundingClientRect().width, h = canvas.getBoundingClientRect().height;
+  ctx.clearRect(0,0,w,h);
+  const cols = Math.floor(w);
+  const perCol = Math.max(1, Math.floor(samples.length / cols));
+  ctx.strokeStyle = '#24301f';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  for (let x = 0; x < cols; x++){
+    let min = 1, max = -1;
+    const start = x * perCol;
+    for (let i = start; i < Math.min(start+perCol, samples.length); i++){
+      if (samples[i] < min) min = samples[i];
+      if (samples[i] > max) max = samples[i];
+    }
+    const yMin = h/2 - min*h*0.48;
+    const yMax = h/2 - max*h*0.48;
+    ctx.moveTo(x, yMin);
+    ctx.lineTo(x, yMax);
+  }
+  ctx.stroke();
+}
+
+/* ---------- recording flow ---------- */
+const recBtn = document.getElementById('recBtn');
+const recLabel = document.getElementById('recLabel');
+const statusEl = document.getElementById('status');
+const clockEl = document.getElementById('clock');
+const uploadBtn = document.getElementById('uploadBtn');
+const fileInput = document.getElementById('fileInput');
+
+let mediaRecorder = null, chunks = [], recTimer = null, recSeconds = 0, audioCtx = null;
+const MAX_SECONDS = 6;
+
+function getAudioCtx(){
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  return audioCtx;
+}
+
+async function runAnalysis(audioBuf, label){
+  const samples = audioBuf.getChannelData(0);
+  const rms = Math.sqrt(samples.reduce((s,v)=>s+v*v,0) / samples.length);
+  if (rms < 0.0015){
+    showNotice("That clip is essentially silent — try again closer to the source.");
+    statusEl.textContent = 'Listens for up to 6 seconds. Get as close to the source as you can.';
+    return;
+  }
+  drawEnvelope(samples);
+  statusEl.textContent = 'Loading YAMNet (first time only downloads ~15–20MB)…';
+  const samples16k = resampleTo16k(samples, audioBuf.sampleRate);
+  const scores = await classify(samples16k);
+  displayResults(scores, label);
+  statusEl.textContent = 'Analysis complete.';
+}
+
+async function startRecording(){
+  clearNotice();
+  let stream;
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({ audio:true });
+  } catch(err){
+    showNotice("Microphone access isn't available here (often blocked in embedded previews). Use \u201Cupload an audio clip\u201D instead.");
+    return;
+  }
+
+  const ctxA = getAudioCtx();
+  const source = ctxA.createMediaStreamSource(stream);
+  const analyser = ctxA.createAnalyser();
+  analyser.fftSize = 2048;
+  source.connect(analyser);
+  drawLiveWaveform(analyser);
+
+  chunks = [];
+  const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
+  mediaRecorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+  mediaRecorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  mediaRecorder.onstop = async () => {
+    stopLiveWaveform();
+    stream.getTracks().forEach(t => t.stop());
+    statusEl.textContent = 'Decoding…';
+    const blob = new Blob(chunks, { type: mimeType || 'audio/webm' });
+    try{
+      const buf = await blob.arrayBuffer();
+      const audioBuf = await ctxA.decodeAudioData(buf);
+      await runAnalysis(audioBuf, 'from live recording');
+    } catch(err){
+      showNotice('Could not analyze that recording. Try again, or upload a WAV/MP3 file instead.');
+      statusEl.textContent = 'Listens for up to 6 seconds. Get as close to the source as you can.';
+    }
+  };
+
+  mediaRecorder.start();
+  recBtn.classList.add('recording');
+  recLabel.textContent = 'Stop recording';
+  recSeconds = 0;
+  clockEl.textContent = '00:00';
+  statusEl.textContent = 'Listening…';
+  recTimer = setInterval(() => {
+    recSeconds += 1;
+    const mm = String(Math.floor(recSeconds/60)).padStart(2,'0');
+    const ss = String(recSeconds%60).padStart(2,'0');
+    clockEl.textContent = `${mm}:${ss}`;
+    if (recSeconds >= MAX_SECONDS) stopRecording();
+  }, 1000);
+}
+
+function stopRecording(){
+  clearInterval(recTimer);
+  recTimer = null;
+  recBtn.classList.remove('recording');
+  recLabel.textContent = 'Record a call';
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+}
+
+recBtn.addEventListener('click', () => {
+  if (mediaRecorder && mediaRecorder.state === 'recording'){
+    stopRecording();
+  } else {
+    startRecording();
+  }
+});
+
+uploadBtn.addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  clearNotice();
+  statusEl.textContent = `Decoding "${file.name}"…`;
+  try{
+    const ctxA = getAudioCtx();
+    const buf = await file.arrayBuffer();
+    const audioBuf = await ctxA.decodeAudioData(buf);
+    await runAnalysis(audioBuf, `from "${file.name}"`);
+  } catch(err){
+    showNotice('Could not decode that file, or the sound model failed to load (check your connection). Try a standard WAV or MP3 export.');
+    statusEl.textContent = 'Listens for up to 6 seconds. Get as close to the source as you can.';
+  }
+});
+</script>
+</body>
+</html>
